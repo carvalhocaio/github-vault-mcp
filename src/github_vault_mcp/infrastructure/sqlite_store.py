@@ -24,6 +24,11 @@ KEY_MANIFEST_FILES: tuple[str, ...] = (
     "Dockerfile",
 )
 
+DEFAULT_LOCK_STALE_SECONDS = 15 * 60
+_META_LAST_GLOBAL_SYNC_AT = "last_global_sync_at"
+_META_SYNC_IN_PROGRESS = "sync_in_progress"
+_META_SYNC_STARTED_AT = "sync_started_at"
+
 
 def sanitize_fts_query(query: str) -> str:
     tokens = [part.strip() for part in query.split() if part.strip()]
@@ -40,8 +45,10 @@ class SQLiteVaultStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path)
+        conn = sqlite3.connect(self._db_path, timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=5000;")
         return conn
 
     def _init_schema(self) -> None:
@@ -83,8 +90,131 @@ class SQLiteVaultStore:
                     content,
                     tokenize='unicode61'
                 );
+
+                CREATE TABLE IF NOT EXISTS sync_metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
                 """
             )
+
+    @staticmethod
+    def _get_metadata(conn: sqlite3.Connection, key: str) -> str | None:
+        row = conn.execute(
+            "SELECT value FROM sync_metadata WHERE key = ?",
+            (key,),
+        ).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    @staticmethod
+    def _set_metadata(conn: sqlite3.Connection, key: str, value: str) -> None:
+        conn.execute(
+            """
+            INSERT INTO sync_metadata (key, value)
+            VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+    @staticmethod
+    def _parse_iso_utc(raw: str | None) -> datetime | None:
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+
+    def get_last_global_sync_at(self) -> datetime | None:
+        with self._connect() as conn:
+            raw = self._get_metadata(conn, _META_LAST_GLOBAL_SYNC_AT)
+        return self._parse_iso_utc(raw)
+
+    def set_last_global_sync_at(self, synced_at: datetime | None = None) -> None:
+        ts = (synced_at or datetime.now(UTC)).astimezone(UTC).isoformat()
+        with self._connect() as conn:
+            self._set_metadata(conn, _META_LAST_GLOBAL_SYNC_AT, ts)
+
+    def is_sync_in_progress(
+        self, stale_after_seconds: int = DEFAULT_LOCK_STALE_SECONDS
+    ) -> bool:
+        with self._connect() as conn:
+            in_progress = self._get_metadata(conn, _META_SYNC_IN_PROGRESS)
+            if in_progress != "1":
+                return False
+            started_at = self._parse_iso_utc(
+                self._get_metadata(conn, _META_SYNC_STARTED_AT)
+            )
+            if started_at is None:
+                return False
+            elapsed = (datetime.now(UTC) - started_at).total_seconds()
+            return elapsed < stale_after_seconds
+
+    def try_acquire_sync_lock(
+        self, stale_after_seconds: int = DEFAULT_LOCK_STALE_SECONDS
+    ) -> bool:
+        now = datetime.now(UTC)
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            in_progress = self._get_metadata(conn, _META_SYNC_IN_PROGRESS)
+            if in_progress == "1":
+                started_at = self._parse_iso_utc(
+                    self._get_metadata(conn, _META_SYNC_STARTED_AT)
+                )
+                if started_at is not None:
+                    elapsed = (now - started_at).total_seconds()
+                    if elapsed < stale_after_seconds:
+                        conn.rollback()
+                        return False
+
+            self._set_metadata(conn, _META_SYNC_IN_PROGRESS, "1")
+            self._set_metadata(conn, _META_SYNC_STARTED_AT, now.isoformat())
+            conn.commit()
+            return True
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def release_sync_lock(self, completed: bool = False) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            self._set_metadata(conn, _META_SYNC_IN_PROGRESS, "0")
+            if completed:
+                self._set_metadata(
+                    conn, _META_LAST_GLOBAL_SYNC_AT, datetime.now(UTC).isoformat()
+                )
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_repository_names(self) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT name FROM repositories").fetchall()
+            return [str(row["name"]) for row in rows]
+
+    def delete_repositories(self, repo_names: list[str] | set[str]) -> int:
+        names = sorted(set(repo_names))
+        if not names:
+            return 0
+        params = [(name,) for name in names]
+        with self._connect() as conn:
+            conn.executemany("DELETE FROM files_fts WHERE repo_name = ?", params)
+            conn.executemany("DELETE FROM files WHERE repo_name = ?", params)
+            cursor = conn.executemany("DELETE FROM repositories WHERE name = ?", params)
+            return cursor.rowcount
 
     def get_repo_pushed_at(self, repo_name: str) -> str | None:
         with self._connect() as conn:

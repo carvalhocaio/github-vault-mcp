@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -176,3 +177,82 @@ def test_get_blueprint_and_read_file_lines(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundInVaultError):
         store.read_file_lines("python-template", "missing.py")
+
+
+def test_delete_repositories_prunes_repos_files_and_fts(tmp_path: Path) -> None:
+    store = SQLiteVaultStore(tmp_path / "vault.db")
+    store.replace_repository_files(
+        _sample_repo(name="keep-repo", description="Keep this"),
+        [
+            IndexedFile(
+                repo_name="keep-repo",
+                file_path="README.md",
+                sha="s1",
+                size_bytes=20,
+                content="sharedkeyword keep",
+            )
+        ],
+    )
+    store.replace_repository_files(
+        _sample_repo(name="stale-repo", description="Delete this"),
+        [
+            IndexedFile(
+                repo_name="stale-repo",
+                file_path="README.md",
+                sha="s2",
+                size_bytes=20,
+                content="sharedkeyword staleonly",
+            )
+        ],
+    )
+
+    deleted = store.delete_repositories(["stale-repo", "nonexistent"])
+    assert deleted == 1
+    assert store.list_repository_names() == ["keep-repo"]
+
+    with pytest.raises(RepositoryNotFoundError):
+        store.get_blueprint("stale-repo")
+
+    assert store.search("staleonly") == []
+    results = store.search("sharedkeyword")
+    assert [r.repo_name for r in results] == ["keep-repo"]
+
+
+def test_sync_lock_concurrency_and_stale_timeout(tmp_path: Path) -> None:
+    store = SQLiteVaultStore(tmp_path / "vault.db")
+
+    assert store.get_last_global_sync_at() is None
+    assert store.try_acquire_sync_lock() is True
+    assert store.is_sync_in_progress() is True
+    # Second concurrent caller is blocked while lock is active
+    assert store.try_acquire_sync_lock() is False
+
+    # Releasing without completion keeps last_global_sync_at unset
+    store.release_sync_lock(completed=False)
+    assert store.is_sync_in_progress() is False
+    assert store.get_last_global_sync_at() is None
+
+    # Re-acquire and release with completion updates last_global_sync_at
+    assert store.try_acquire_sync_lock() is True
+    store.release_sync_lock(completed=True)
+    last_sync = store.get_last_global_sync_at()
+    assert last_sync is not None
+
+    # Simulate a stale lock older than timeout
+    stale_ts = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
+    with store._connect() as conn:
+        store._set_metadata(conn, "sync_in_progress", "1")
+        store._set_metadata(conn, "sync_started_at", stale_ts)
+
+    assert store.is_sync_in_progress(stale_after_seconds=900) is False
+    assert store.try_acquire_sync_lock(stale_after_seconds=900) is True
+    store.release_sync_lock(completed=False)
+
+
+def test_sqlite_uses_wal_and_busy_timeout(tmp_path: Path) -> None:
+    store = SQLiteVaultStore(tmp_path / "vault.db")
+    with store._connect() as conn:
+        journal_mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+        busy_timeout = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+    assert str(journal_mode).lower() == "wal"
+    assert int(busy_timeout) == 5000

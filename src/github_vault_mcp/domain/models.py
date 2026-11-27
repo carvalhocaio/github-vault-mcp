@@ -55,5 +55,6 @@ class FileLinesResult(BaseModel):
 class SyncSummary(BaseModel):
     synced_repos: int
     skipped_repos: int
+    pruned_repos: int = 0
     indexed_files: int
     duration_seconds: float

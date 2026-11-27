@@ -24,5 +24,8 @@ class VaultSettings(BaseSettings):
         default="carvalhocaio", validation_alias="VAULT_GITHUB_USER"
     )
     include_forks: bool = Field(default=False, validation_alias="VAULT_INCLUDE_FORKS")
+    auto_sync_hours: float = Field(
+        default=6.0, validation_alias="VAULT_AUTO_SYNC_HOURS"
+    )
     max_file_size_bytes: int = 150 * 1024
     max_concurrency: int = 10

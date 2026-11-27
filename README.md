@@ -8,7 +8,8 @@ AI coding agents (Antigravity CLI, Claude Code CLI) can query your own repositor
 
 - **Local-First SQLite FTS5 Search**: Fast full-text search with safe query sanitization (handles hyphens like `karasu-eval`, slashes, colons, and boolean keywords without syntax errors).
 - **BM25 Column Weighting**: Prioritizes matches in `repo_name` (`10.0`), `file_path` (`8.0`), `repo_description` (`5.0`), and `repo_topics` (`5.0`) over generic `content` (`1.0`), surfacing `README.md` and domain-named repositories first.
-- **Incremental GitHub Sync**: Compares each repository's `pushed_at` timestamp against the local database and skips unchanged repositories unless `--force` is passed.
+- **Incremental GitHub Sync & Pruning**: Compares each repository's `pushed_at` timestamp against the local database, skips unchanged repositories unless `--force` is passed, and automatically prunes repositories deleted on GitHub from `repositories`, `files`, and `files_fts`.
+- **Automatic Background Sync**: On MCP server startup, checks `last_global_sync_at` and runs a non-blocking background sync if the configured `VAULT_AUTO_SYNC_HOURS` TTL has elapsed (protected by a SQLite WAL lock so concurrent clients do not collide).
 - **Concurrent Blob Ingestion**: Fetches recursive git trees and downloads blobs concurrently with `httpx.AsyncClient` and `asyncio.Semaphore(10)`.
 - **Zero-Friction Auth**: Resolves your token via `gh auth token` first, falling back to `GITHUB_TOKEN`.
 - **Strict Noise Filtering**: Indexes only code, docs, and config files under 150 KB while excluding lockfiles and build/cache directories.
@@ -134,6 +135,7 @@ Or add directly to `~/.claude.json`:
 | `GITHUB_TOKEN` | `None` | Fallback token when `gh auth token` is unavailable |
 | `VAULT_GITHUB_USER` | `carvalhocaio` | Default GitHub owner handle |
 | `VAULT_INCLUDE_FORKS` | `false` | Include forked repositories during sync |
+| `VAULT_AUTO_SYNC_HOURS` | `6.0` | Hours before MCP startup triggers a background sync (`0` disables auto-sync) |
 
 ## Development
 

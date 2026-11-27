@@ -16,3 +16,7 @@ class RepositoryNotFoundError(VaultError):
 
 class FileNotFoundInVaultError(VaultError):
     pass
+
+
+class SyncInProgressError(VaultError):
+    pass

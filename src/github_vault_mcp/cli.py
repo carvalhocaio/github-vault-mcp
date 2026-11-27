@@ -49,6 +49,7 @@ async def _run_sync(force: bool) -> int:
     print(
         f"Sync complete: synced={summary.synced_repos}, "
         f"skipped={summary.skipped_repos}, "
+        f"pruned={summary.pruned_repos}, "
         f"files={summary.indexed_files}, "
         f"duration={summary.duration_seconds}s"
     )

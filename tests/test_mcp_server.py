@@ -1,17 +1,20 @@
+import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from github_vault_mcp.config import VaultSettings
+from github_vault_mcp.domain.exceptions import SyncInProgressError
 from github_vault_mcp.domain.models import (
     IndexedFile,
     RepositoryMetadata,
     SyncSummary,
 )
 from github_vault_mcp.infrastructure.sqlite_store import SQLiteVaultStore
-from github_vault_mcp.interfaces.mcp.server import create_mcp_server
+from github_vault_mcp.interfaces.mcp.server import build_lifespan, create_mcp_server
 
 
 def _seed_store(db_path: Path) -> None:
@@ -126,3 +129,99 @@ async def test_mcp_tools_and_prompt(
     assert "search_my_repositories" in prompt_text
     assert "get_project_blueprint" in prompt_text
     assert "Context7" in prompt_text
+
+
+async def test_lifespan_triggers_background_sync_when_expired_or_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db_path = tmp_path / "vault.db"
+    settings = VaultSettings(db_path=db_path, auto_sync_hours=6.0)
+    store = SQLiteVaultStore(db_path)
+    mcp = create_mcp_server(settings)
+
+    sync_calls = 0
+
+    async def fake_sync(self: object, force: bool = False) -> SyncSummary:
+        nonlocal sync_calls
+        sync_calls += 1
+        return SyncSummary(
+            synced_repos=1,
+            skipped_repos=0,
+            pruned_repos=0,
+            indexed_files=3,
+            duration_seconds=0.05,
+        )
+
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.resolve_github_token",
+        lambda _fallback=None: "test-token",
+    )
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.SyncService.sync",
+        fake_sync,
+    )
+
+    # 1. Never synced -> triggers background sync
+    lifespan = build_lifespan(store, settings)
+    async with lifespan(mcp):
+        await asyncio.sleep(0.05)
+
+    assert sync_calls == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Background sync complete" in captured.err
+
+    # 2. Fresh sync -> skips background sync
+    store.set_last_global_sync_at(datetime.now(UTC) - timedelta(hours=1))
+    async with lifespan(mcp):
+        await asyncio.sleep(0.05)
+
+    assert sync_calls == 1
+
+    # 3. Expired sync -> triggers background sync again
+    store.set_last_global_sync_at(datetime.now(UTC) - timedelta(hours=7))
+    async with lifespan(mcp):
+        await asyncio.sleep(0.05)
+
+    assert sync_calls == 2
+
+    # 4. auto_sync_hours=0 disables auto-sync even when expired
+    disabled_settings = VaultSettings(db_path=db_path, auto_sync_hours=0.0)
+    disabled_lifespan = build_lifespan(store, disabled_settings)
+    async with disabled_lifespan(mcp):
+        await asyncio.sleep(0.05)
+
+    assert sync_calls == 2
+
+
+async def test_lifespan_handles_active_sync_lock_gracefully(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db_path = tmp_path / "vault.db"
+    settings = VaultSettings(db_path=db_path, auto_sync_hours=6.0)
+    store = SQLiteVaultStore(db_path)
+    mcp = create_mcp_server(settings)
+
+    async def fake_sync_locked(self: object, force: bool = False) -> SyncSummary:
+        raise SyncInProgressError("A repository sync is already in progress.")
+
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.resolve_github_token",
+        lambda _fallback=None: "test-token",
+    )
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.SyncService.sync",
+        fake_sync_locked,
+    )
+
+    lifespan = build_lifespan(store, settings)
+    async with lifespan(mcp):
+        await asyncio.sleep(0.05)
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "sync already in progress" in captured.err
