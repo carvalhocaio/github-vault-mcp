@@ -242,18 +242,23 @@ async def test_sync_prunes_deleted_repositories_and_respects_lock(
         gh_client = GitHubClient(token="test-token", http_client=http_client)
         service = SyncService(github_client=gh_client, store=store, settings=settings)
 
-        first = await service.sync()
+        messages: list[str] = []
+        first = await service.sync(progress_callback=messages.append)
         assert first.synced_repos == 2
         assert first.pruned_repos == 0
+        assert any(m.startswith("sync  carvalhocaio/active-repo") for m in messages)
         assert len(store.search("uniquetoken")) == 1
         assert store.get_last_global_sync_at() is not None
 
         # Simulate repo deletion on GitHub
         include_obsolete = False
-        second = await service.sync()
+        messages.clear()
+        second = await service.sync(progress_callback=messages.append)
         assert second.synced_repos == 0
         assert second.skipped_repos == 1
         assert second.pruned_repos == 1
+        assert "prune obsolete-repo (deleted on GitHub)" in messages
+        assert "skip  carvalhocaio/active-repo (unchanged)" in messages
         assert store.list_repository_names() == ["active-repo"]
         assert store.search("uniquetoken") == []
         with pytest.raises(RepositoryNotFoundError):

@@ -58,6 +58,7 @@ def test_should_exclude_noise_and_lockfiles(path: str) -> None:
 
 
 def test_should_respect_max_file_size() -> None:
+    assert should_index_file("") is False
     assert should_index_file("src/small.py", size_bytes=DEFAULT_MAX_FILE_SIZE_BYTES)
     assert (
         should_index_file("src/large.py", size_bytes=DEFAULT_MAX_FILE_SIZE_BYTES + 1)

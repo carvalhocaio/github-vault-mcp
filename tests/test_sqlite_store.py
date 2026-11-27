@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -256,3 +257,50 @@ def test_sqlite_uses_wal_and_busy_timeout(tmp_path: Path) -> None:
         busy_timeout = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
     assert str(journal_mode).lower() == "wal"
     assert int(busy_timeout) == 5000
+
+
+def test_store_edge_cases_and_error_rollbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = SQLiteVaultStore(tmp_path / "vault.db")
+
+    # Empty search query
+    assert store.search("   ") == []
+
+    # _parse_iso_utc invalid & naive timestamps
+    assert store._parse_iso_utc("not-a-timestamp") is None
+    assert store._parse_iso_utc("2026-11-27T10:00:00") == datetime(
+        2026, 11, 27, 10, 0, tzinfo=UTC
+    )
+
+    # is_sync_in_progress with missing sync_started_at
+    with store._connect() as conn:
+        store._set_metadata(conn, "sync_in_progress", "1")
+    assert store.is_sync_in_progress() is False
+
+    # Manifest truncation in get_blueprint
+    store.replace_repository_files(
+        _sample_repo(name="big-manifest"),
+        [
+            IndexedFile(
+                repo_name="big-manifest",
+                file_path="pyproject.toml",
+                sha="s1",
+                size_bytes=50,
+                content="a" * 50,
+            )
+        ],
+    )
+    bp = store.get_blueprint("big-manifest", max_manifest_chars=10)
+    assert bp.manifests["pyproject.toml"] == "aaaaaaaaaa\n... [truncated]"
+
+    # Rollback paths in try_acquire_sync_lock and release_sync_lock
+    def fail_set(*_args: object, **_kwargs: object) -> None:
+        raise sqlite3.OperationalError("simulated failure")
+
+    monkeypatch.setattr(store, "_set_metadata", fail_set)
+    with pytest.raises(sqlite3.OperationalError):
+        store.try_acquire_sync_lock()
+    with pytest.raises(sqlite3.OperationalError):
+        store.release_sync_lock()

@@ -225,3 +225,86 @@ async def test_lifespan_handles_active_sync_lock_gracefully(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "sync already in progress" in captured.err
+
+
+async def test_mcp_tool_errors_and_background_sync_error_logging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from github_vault_mcp.domain.exceptions import GitHubAuthError
+
+    db_path = tmp_path / "vault.db"
+    _seed_store(db_path)
+    settings = VaultSettings(db_path=db_path, auto_sync_hours=6.0)
+    store = SQLiteVaultStore(db_path)
+    mcp = create_mcp_server(settings)
+
+    missing_bp = _parse_tool_payload(
+        await mcp.call_tool("get_project_blueprint", {"repo_name": "does-not-exist"})
+    )
+    assert "error" in missing_bp
+
+    missing_file = _parse_tool_payload(
+        await mcp.call_tool(
+            "read_repository_file",
+            {"repo_name": "karasu-eval", "file_path": "nope.py"},
+        )
+    )
+    assert "error" in missing_file
+
+    def raise_auth(_fallback: str | None = None) -> str:
+        raise GitHubAuthError("no token configured")
+
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.resolve_github_token",
+        raise_auth,
+    )
+    sync_err = _parse_tool_payload(
+        await mcp.call_tool("sync_repositories", {"force": False})
+    )
+    assert sync_err == {"error": "no token configured"}
+
+    # Background sync logs VaultError to stderr
+    lifespan = build_lifespan(store, settings)
+    async with lifespan(mcp):
+        await asyncio.sleep(0.05)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Background sync failed: no token configured" in captured.err
+
+    # Background sync logs unexpected Exception to stderr
+    def raise_runtime(_fallback: str | None = None) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.resolve_github_token",
+        raise_runtime,
+    )
+    async with lifespan(mcp):
+        await asyncio.sleep(0.05)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Unexpected background sync error: boom" in captured.err
+
+    # Lifespan cancels an in-flight background sync cleanly on shutdown
+    async def slow_sync(self: object, force: bool = False) -> SyncSummary:
+        await asyncio.sleep(10)
+        return SyncSummary(
+            synced_repos=0,
+            skipped_repos=0,
+            pruned_repos=0,
+            indexed_files=0,
+            duration_seconds=0.0,
+        )
+
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.resolve_github_token",
+        lambda _fallback=None: "test-token",
+    )
+    monkeypatch.setattr(
+        "github_vault_mcp.interfaces.mcp.server.SyncService.sync",
+        slow_sync,
+    )
+    async with lifespan(mcp):
+        await asyncio.sleep(0.01)
