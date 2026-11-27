@@ -49,7 +49,7 @@ cd /home/clancy/www/github-vault-mcp
 uv sync
 ```
 
-Run the initial repository index from your terminal:
+Run an initial repository index from your terminal (optional—the MCP server also triggers a background sync automatically on first startup):
 
 ```bash
 uv run github-vault-mcp sync
@@ -65,7 +65,7 @@ uv run github-vault-mcp sync --force
 
 ### Antigravity (`agy`)
 
-Add the server to your Antigravity MCP configuration (`~/.gemini/antigravity/mcp_config.json` or project `.mcp.json`):
+Add the server to your Antigravity MCP configuration (`~/.gemini/config/mcp_config.json` or project `.mcp.json`):
 
 ```json
 {
@@ -147,3 +147,7 @@ make format        # Format codebase with ruff
 make audit         # Run pip-audit vulnerability check
 make clean         # Remove caches and build artifacts
 ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
