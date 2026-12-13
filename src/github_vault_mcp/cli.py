@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import sys
+from importlib.metadata import PackageNotFoundError, version
 
 from github_vault_mcp.application.sync_service import SyncService
 from github_vault_mcp.config import VaultSettings
@@ -13,10 +14,23 @@ from github_vault_mcp.infrastructure.sqlite_store import SQLiteVaultStore
 from github_vault_mcp.interfaces.mcp.server import create_mcp_server
 
 
+def _get_version() -> str:
+    try:
+        return version("github-vault-mcp")
+    except PackageNotFoundError:
+        return "0.0.0+dev"
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="github-vault-mcp",
         description="Local-first GitHub repository knowledge base MCP server.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {_get_version()}",
     )
     subparsers = parser.add_subparsers(dest="command")
 

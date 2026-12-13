@@ -1,8 +1,8 @@
 # github-vault-mcp
 
-Local-first Model Context Protocol (MCP) server that indexes all public and private GitHub repositories of a user (`carvalhocaio` by default) into a local SQLite FTS5 knowledge base.
+Local-first Model Context Protocol (MCP) server that indexes all public and private GitHub repositories owned by your authenticated GitHub account into a local SQLite FTS5 knowledge base.
 
-AI coding agents (Antigravity CLI, Claude Code CLI) can query your own repositories during planning and implementation to reuse established architectures, toolchains, CI gates, and domain patterns instead of reinventing them.
+AI coding agents (Antigravity CLI, Claude Code CLI, Cursor, and other MCP clients) can query your own repositories during planning and implementation to reuse established architectures, toolchains, CI gates, and domain patterns instead of reinventing them.
 
 ## Key Features
 
@@ -11,7 +11,7 @@ AI coding agents (Antigravity CLI, Claude Code CLI) can query your own repositor
 - **Incremental GitHub Sync & Pruning**: Compares each repository's `pushed_at` timestamp against the local database, skips unchanged repositories unless `--force` is passed, and automatically prunes repositories deleted on GitHub from `repositories`, `files`, and `files_fts`.
 - **Automatic Background Sync**: On MCP server startup, checks `last_global_sync_at` and runs a non-blocking background sync if the configured `VAULT_AUTO_SYNC_HOURS` TTL has elapsed (protected by a SQLite WAL lock so concurrent clients do not collide).
 - **Concurrent Blob Ingestion**: Fetches recursive git trees and downloads blobs concurrently with `httpx.AsyncClient` and `asyncio.Semaphore(10)`.
-- **Zero-Friction Auth**: Resolves your token via `gh auth token` first, falling back to `GITHUB_TOKEN`.
+- **Zero-Friction Auth**: Resolves your token via `gh auth token` first, falling back to `GITHUB_TOKEN`, and automatically indexes repositories owned by that authenticated account.
 - **Strict Noise Filtering**: Indexes only code, docs, and config files under 150 KB while excluding lockfiles and build/cache directories.
 
 ## Architecture Overview
@@ -34,50 +34,47 @@ flowchart LR
 - `application/`: Incremental `pushed_at` synchronization orchestrator (`sync_service.py`).
 - `interfaces/mcp/`: `FastMCP` (`stdio`) server exposing 4 tools and 1 planning prompt (`server.py`).
 
-## Installation & Initial Sync
+## Installation & Quick Start
 
 ### Prerequisites
 
 - Python 3.12+
-- [`uv`](https://docs.astral.sh/uv/)
+- [`uv`](https://docs.astral.sh/uv/) (recommended for `uvx` / `uv tool install`) or `pip`
 - Authenticated GitHub CLI (`gh auth login`) or a `GITHUB_TOKEN` environment variable with `repo` read access
 
-### Setup
+### Run with `uvx` (zero-install)
 
 ```bash
-cd /home/clancy/www/github-vault-mcp
-uv sync
+uvx github-vault-mcp sync
 ```
 
-Run an initial repository index from your terminal (optional—the MCP server also triggers a background sync automatically on first startup):
+Or install globally as a CLI tool:
 
 ```bash
-uv run github-vault-mcp sync
+uv tool install github-vault-mcp
+# or: pip install github-vault-mcp
 ```
 
 To force a full re-index regardless of `pushed_at` timestamps:
 
 ```bash
-uv run github-vault-mcp sync --force
+uvx github-vault-mcp sync --force
 ```
+
+> Running an initial `sync` from the terminal is optional—the MCP server also triggers a background sync automatically on first startup.
 
 ## Registering with AI Coding Agents
 
 ### Antigravity (`agy`)
 
-Add the server to your Antigravity MCP configuration (`~/.gemini/config/mcp_config.json` or project `.mcp.json`):
+Add the server to `~/.gemini/config/mcp_config.json` (or a project `.mcp.json`):
 
 ```json
 {
   "mcpServers": {
     "github-vault": {
-      "command": "uv",
-      "args": [
-        "--directory",
-        "/home/clancy/www/github-vault-mcp",
-        "run",
-        "github-vault-mcp"
-      ]
+      "command": "uvx",
+      "args": ["github-vault-mcp"]
     }
   }
 }
@@ -88,7 +85,7 @@ Add the server to your Antigravity MCP configuration (`~/.gemini/config/mcp_conf
 Register via CLI:
 
 ```bash
-claude mcp add github-vault -- uv --directory /home/clancy/www/github-vault-mcp run github-vault-mcp
+claude mcp add github-vault -- uvx github-vault-mcp
 ```
 
 Or add directly to `~/.claude.json`:
@@ -97,17 +94,14 @@ Or add directly to `~/.claude.json`:
 {
   "mcpServers": {
     "github-vault": {
-      "command": "uv",
-      "args": [
-        "--directory",
-        "/home/clancy/www/github-vault-mcp",
-        "run",
-        "github-vault-mcp"
-      ]
+      "command": "uvx",
+      "args": ["github-vault-mcp"]
     }
   }
 }
 ```
+
+> **Running from a local source checkout**: Replace `"command": "uvx", "args": ["github-vault-mcp"]` with `"command": "uv", "args": ["--directory", "/path/to/github-vault-mcp", "run", "github-vault-mcp"]`.
 
 ## MCP Tools & Prompt Reference
 
@@ -117,7 +111,7 @@ Or add directly to `~/.claude.json`:
 | `get_project_blueprint` | Tool | `repo_name` | Returns metadata, file tree, full `README.md`, and key manifests (`pyproject.toml`, `package.json`, `Makefile`, `go.mod`, `Cargo.toml`, `Dockerfile`) |
 | `read_repository_file` | Tool | `repo_name`, `file_path`, `start_line=1`, `end_line=200` | Reads a specific 1-based line range from an indexed file |
 | `sync_repositories` | Tool | `force=False` | Runs incremental (or forced) GitHub sync and returns summary counts |
-| `plan_with_personal_vault` | Prompt | `task_description` | Guides the agent to search your vault, inspect top blueprints, cross-reference Context7/docs, and synthesize an aligned plan |
+| `plan_with_personal_vault` | Prompt | `task_description` | Guides the agent to search your vault, inspect top blueprints, cross-reference external docs, and synthesize an aligned plan |
 
 ## Indexing & Filtering Rules
 
@@ -133,20 +127,24 @@ Or add directly to `~/.claude.json`:
 | --- | --- | --- |
 | `VAULT_DB_PATH` | `~/.local/share/github-vault-mcp/vault.db` | Local SQLite FTS5 database path |
 | `GITHUB_TOKEN` | `None` | Fallback token when `gh auth token` is unavailable |
-| `VAULT_GITHUB_USER` | `carvalhocaio` | Default GitHub owner handle |
 | `VAULT_INCLUDE_FORKS` | `false` | Include forked repositories during sync |
 | `VAULT_AUTO_SYNC_HOURS` | `6.0` | Hours before MCP startup triggers a background sync (`0` disables auto-sync) |
 
-## Development
+## Local Development
 
 ```bash
+git clone https://github.com/carvalhocaio/github-vault-mcp.git
+cd github-vault-mcp
 make sync          # Install runtime and dev dependencies
 make check         # Run ruff check, ruff format --check, pyright, and pytest
 make lint-fix      # Auto-fix ruff lint issues
 make format        # Format codebase with ruff
 make audit         # Run pip-audit vulnerability check
+make build         # Build wheel and sdist via uv build
 make clean         # Remove caches and build artifacts
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines and [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## License
 

@@ -20,9 +20,6 @@ class VaultSettings(BaseSettings):
         default_factory=default_db_path, validation_alias="VAULT_DB_PATH"
     )
     github_token: str | None = Field(default=None, validation_alias="GITHUB_TOKEN")
-    github_user: str = Field(
-        default="carvalhocaio", validation_alias="VAULT_GITHUB_USER"
-    )
     include_forks: bool = Field(default=False, validation_alias="VAULT_INCLUDE_FORKS")
     auto_sync_hours: float = Field(
         default=6.0, validation_alias="VAULT_AUTO_SYNC_HOURS"

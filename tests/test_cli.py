@@ -1,5 +1,6 @@
 import runpy
 import sys
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -94,3 +95,32 @@ def test_cli_module_entrypoint_and_default_db_path(
 
     runpy.run_module("github_vault_mcp.cli", run_name="__main__")
     fake_server.run.assert_called_once_with(transport="stdio")
+
+
+def test_cli_version_flag(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("github_vault_mcp.cli.version", lambda _pkg: "1.0.0")
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["--version"])
+
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "github-vault-mcp 1.0.0"
+
+
+def test_cli_version_flag_fallback_when_uninstalled(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def raise_not_found(_pkg: str) -> str:
+        raise PackageNotFoundError("github-vault-mcp")
+
+    monkeypatch.setattr("github_vault_mcp.cli.version", raise_not_found)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["-V"])
+
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "github-vault-mcp 0.0.0+dev"

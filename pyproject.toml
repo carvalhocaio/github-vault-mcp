@@ -3,13 +3,46 @@ name = "github-vault-mcp"
 version = "1.0.0"
 description = "Local-first MCP server indexing GitHub repositories into SQLite FTS5"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Caio Carvalho", email = "caiocarvalho.py@gmail.com" },
+]
 requires-python = ">=3.12"
+keywords = [
+    "mcp",
+    "model-context-protocol",
+    "fastmcp",
+    "github",
+    "sqlite",
+    "fts5",
+    "ai-agents",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Documentation",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 dependencies = [
     "httpx>=0.28.0",
     "mcp[cli]>=1.6.0,<2",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.7.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/carvalhocaio/github-vault-mcp"
+Repository = "https://github.com/carvalhocaio/github-vault-mcp"
+Issues = "https://github.com/carvalhocaio/github-vault-mcp/issues"
+Changelog = "https://github.com/carvalhocaio/github-vault-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 github-vault-mcp = "github_vault_mcp.cli:main"

@@ -1,4 +1,4 @@
-.PHONY: help sync install test lint lint-fix format format-check typecheck audit check clean
+.PHONY: help sync install test lint lint-fix format format-check typecheck audit check build clean
 
 help: ## Lists all available Makefile commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -30,6 +30,9 @@ audit: ## Audits dependencies for known security vulnerabilities
 	uv run pip-audit
 
 check: lint format-check typecheck test ## Runs lint, format-check, typecheck, and tests
+
+build: ## Builds wheel and source distribution with uv
+	uv build
 
 clean: ## Cleans build artifacts and caches
 	rm -rf .ruff_cache .pytest_cache dist build *.egg-info .coverage htmlcov
