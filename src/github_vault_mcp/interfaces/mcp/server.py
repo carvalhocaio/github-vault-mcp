@@ -112,7 +112,7 @@ def create_mcp_server(settings: VaultSettings | None = None) -> FastMCP:
         complementing external documentation such as Context7.
 
         Args:
-            query: Search terms (e.g. "karasu-eval", "ruff pyright makefile",
+            query: Search terms (e.g. "github-vault-mcp", "ruff pyright makefile",
                 "fastapi sqlite").
             repo_filter: Optional exact repository name to restrict the search.
             file_extension: Optional file extension filter (e.g. ".py", ".md",
@@ -141,7 +141,7 @@ def create_mcp_server(settings: VaultSettings | None = None) -> FastMCP:
         conventions before reading individual implementation files.
 
         Args:
-            repo_name: Exact repository name (e.g. "karasu-eval", "python-template").
+            repo_name: Exact repository name (e.g. "python-template").
         """
         try:
             blueprint = store.get_blueprint(repo_name)
